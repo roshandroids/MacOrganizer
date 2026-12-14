@@ -5,6 +5,8 @@ struct RootView: View {
     @Environment(SettingsStore.self) private var settingsStore
     @State private var selection: NavigationDestination? = .overview
 
+    @State private var historyRunID: UUID?
+
     private var colorScheme: ColorScheme? {
         switch settingsStore.settings.themeMode {
         case .system: return nil
@@ -45,8 +47,12 @@ struct RootView: View {
         case .overview: OverviewView(navigate: { selection = $0 })
         case .organize: OrganizeView()
         case .report: ReportView()
-        case .cleanup: CleanupView()
-        case .history: HistoryView()
+        case .cleanup:
+            CleanupView { runID in
+                historyRunID = runID
+                selection = .history
+            }
+        case .history: HistoryView(requestedRunID: $historyRunID)
         case .settings: SettingsView()
         }
     }

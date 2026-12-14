@@ -72,7 +72,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sound")
             } footer: {
-                Text("Played when an organize or cleanup finishes successfully.")
+                Text("The notification sound plays after a successful organize or cleanup. Sound effects also provide feedback during duplicate review.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

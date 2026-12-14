@@ -66,6 +66,8 @@ private struct FolderCardView: View {
     let navigate: (NavigationDestination) -> Void
     let grantAccess: () -> Void
 
+    private var draft: DuplicateReviewState.Draft? { .load(for: card.url) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header: icon badge + name + path
@@ -96,6 +98,10 @@ private struct FolderCardView: View {
             // Body: stats + suggestion + actions, fixed-height so cards align in the grid
             VStack(alignment: .leading, spacing: 14) {
                 statsAndSuggestion
+                if let draft, case .loaded = card.state {
+                    Text("\(draft.reviewed.subtracting(draft.skipped).count) reviewed · \(max(0, draft.totalGroups - draft.reviewed.count)) remaining · \(draft.skipped.count) skipped · \(draft.marks.values.reduce(0) { $0 + $1.count }) marked")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 actionRow
             }
             .padding(16)
@@ -185,7 +191,7 @@ private struct FolderCardView: View {
                 GlassActionButton(prominent: false, intensity: glassIntensity) {
                     navigate(.cleanup)
                 } label: {
-                    Label("Cleanup", systemImage: "sparkles")
+                    Label(draft == nil ? "Cleanup" : "Continue Review", systemImage: "sparkles")
                 }
                 .controlSize(.small)
 

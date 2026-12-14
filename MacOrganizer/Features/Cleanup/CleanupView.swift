@@ -2,6 +2,7 @@ import SwiftUI
 import OrganizerCore
 
 struct CleanupView: View {
+    let showHistory: (UUID) -> Void
     @Environment(AppEnvironment.self) private var environment
     @Environment(SettingsStore.self) private var settingsStore
     @State private var viewModel: CleanupViewModel?
@@ -26,7 +27,7 @@ struct CleanupView: View {
 
     @ViewBuilder
     private func content(_ viewModel: CleanupViewModel) -> some View {
-        if viewModel.isLoadingReport {
+        if viewModel.report == nil || viewModel.isLoadingReport {
             ProgressView("Scanning…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if viewModel.stage == .done {
             doneView(viewModel)
@@ -92,65 +93,12 @@ struct CleanupView: View {
     @ViewBuilder
     private func stageContent(_ viewModel: CleanupViewModel) -> some View {
         switch viewModel.stage {
-        case .duplicates: duplicatesStage(viewModel)
+        case .duplicates: DuplicateReviewView(viewModel: viewModel)
         case .installers: installersStage(viewModel)
         case .oldFiles: oldFilesStage(viewModel)
         case .emptyFolders: emptyFoldersStage(viewModel)
         case .review: reviewStage(viewModel)
         case .done: EmptyView()
-        }
-    }
-
-    // MARK: Duplicates
-
-    private func duplicatesStage(_ viewModel: CleanupViewModel) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Review each set. The suggested copy to keep is checked — never assume a duplicate should be deleted without looking.")
-                .font(.callout).foregroundStyle(.secondary)
-
-            if viewModel.duplicateGroups.isEmpty {
-                EmptyStateView(symbolName: "doc.on.doc", title: "No duplicates", message: "Nothing to review here.")
-            } else {
-                ForEach(viewModel.duplicateGroups) { group in
-                    let category = group.items.first.map { OrganizationRule.category(forFileNamed: $0.path.lastPathComponent, extension: $0.path.pathExtension) }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: category?.symbolName ?? "doc.on.doc.fill")
-                                .font(.caption)
-                                .foregroundStyle(category.map(CategoryStyle.color) ?? .secondary)
-                            Text("\(group.items.count) copies · \(group.sizeEachBytes.humanSize) each")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        ForEach(group.items, id: \.path) { item in
-                            let keepBinding = Binding<Bool>(
-                                get: { viewModel.duplicateKeep[group.id]?.contains(item.path) ?? false },
-                                set: { newValue in
-                                    var keep = viewModel.duplicateKeep[group.id] ?? []
-                                    if newValue { keep.insert(item.path) } else { keep.remove(item.path) }
-                                    viewModel.duplicateKeep[group.id] = keep
-                                }
-                            )
-                            Toggle(isOn: keepBinding) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "doc.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 14)
-                                    Text(item.path.abbreviatedPath).lineLimit(1)
-                                    Spacer()
-                                    Text(item.modificationDate.shortDate).font(.caption).foregroundStyle(.secondary)
-                                    Button { FinderService.reveal([item.path]) } label: {
-                                        Image(systemName: "arrow.forward.square")
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                            .toggleStyle(.checkbox)
-                        }
-                    }
-                    .padding(12)
-                    .glassPanel(intensity: settingsStore.settings.glassIntensity, cornerRadius: 8)
-                }
-            }
         }
     }
 
@@ -160,7 +108,7 @@ struct CleanupView: View {
         selectableList(
             icon: "shippingbox.fill", tint: .brown,
             title: "Old installers — safe to remove once the app is installed.",
-            items: viewModel.report?.oldInstallers ?? [],
+            items: viewModel.eligibleInstallers,
             selection: Binding(get: { viewModel.selectedInstallers }, set: { viewModel.selectedInstallers = $0 }),
             emptyTitle: "No old installers", emptyMessage: "Nothing older than the threshold."
         )
@@ -172,7 +120,7 @@ struct CleanupView: View {
         selectableList(
             icon: "clock.arrow.circlepath", tint: .orange,
             title: "Old files will be archived into _Archive/<year>/<type>/ — moved, not deleted, and can be undone from History.",
-            items: viewModel.report?.oldFiles ?? [],
+            items: viewModel.eligibleOldFiles,
             selection: Binding(get: { viewModel.selectedOldFiles }, set: { viewModel.selectedOldFiles = $0 }),
             emptyTitle: "No old files", emptyMessage: "Nothing older than the threshold."
         )
@@ -275,6 +223,28 @@ struct CleanupView: View {
             .padding(16)
             .glassPanel(intensity: settingsStore.settings.glassIntensity, cornerRadius: 10)
 
+            if !viewModel.trashBasket.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Trash Basket").font(.headline)
+                    ForEach(viewModel.trashBasket) { item in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(item.path.abbreviatedPath).textSelection(.enabled)
+                                Text(item.size.map { $0.humanSize } ?? "Empty folder")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let id = item.groupID {
+                                Button("Show Group") { viewModel.showDuplicateGroup(id, copy: item.path) }
+                                    .accessibilityLabel("Show group for \(item.path.lastPathComponent)")
+                            }
+                            Button("Remove") { viewModel.removeFromBasket(item) }
+                                .accessibilityLabel("Remove \(item.path.lastPathComponent) from basket")
+                        }
+                    }
+                }
+            }
+
             if viewModel.totalArchiveCount > 0 {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "archivebox.fill")
@@ -323,7 +293,7 @@ struct CleanupView: View {
                 GlassActionButton(prominent: true, intensity: settingsStore.settings.glassIntensity) {
                     viewModel.advance()
                 } label: {
-                    Text("Next")
+                    Text(viewModel.stage == .duplicates ? "Continue to Installers" : "Next")
                 }
             }
         }
@@ -331,14 +301,20 @@ struct CleanupView: View {
     }
 
     private func doneView(_ viewModel: CleanupViewModel) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: viewModel.finalErrors.isEmpty ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+        let hasIssues = !viewModel.finalErrors.isEmpty || viewModel.finalFailedCount > 0
+        return VStack(spacing: 14) {
+            Image(systemName: hasIssues ? "exclamationmark.circle.fill" : "checkmark.seal.fill")
                 .font(.system(size: 40))
-                .foregroundStyle(viewModel.finalErrors.isEmpty ? .green : .orange)
-            Text("Cleanup complete")
+                .foregroundStyle(hasIssues ? .orange : .green)
+            Text(hasIssues ? "Cleanup finished with issues" : "Cleanup complete")
                 .font(.title2.weight(.semibold))
             Text("\(viewModel.finalRecordCounts.trashed) trashed · \(viewModel.finalRecordCounts.moved) archived")
                 .foregroundStyle(.secondary)
+            Text("\(viewModel.finalTrashBytes.humanSize) moved to Trash · \(viewModel.finalFailedCount) failed or skipped")
+                .foregroundStyle(.secondary)
+            if let runID = viewModel.finalRunID {
+                Button("View Cleanup Run in History") { showHistory(runID) }
+            }
             if !viewModel.finalErrors.isEmpty {
                 DisclosureGroup("View Details") {
                     VStack(alignment: .leading) {

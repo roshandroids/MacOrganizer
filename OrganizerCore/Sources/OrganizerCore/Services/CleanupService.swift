@@ -21,7 +21,7 @@ public actor CleanupService {
 
     /// Trashes the duplicate copies the user chose to remove. Refuses to trash
     /// every copy in a group (at least one keeper must survive), and skips a
-    /// copy if the file it was meant to defer to no longer exists — otherwise a
+    /// copy if the file it was meant to defer to changed or disappeared — otherwise a
     /// race could delete the last surviving copy of a duplicate set.
     public func trashDuplicates(decisions: [DuplicateDecision], groups: [DuplicateGroup]) async -> CleanupStageResult {
         var candidates: [TrashCandidate] = []
@@ -35,16 +35,26 @@ public actor CleanupService {
                 errors.append("Refused to trash every copy of \(group.items.first?.path.lastPathComponent ?? "a file") — at least one copy is always kept.")
                 continue
             }
-            let keepersStillExist = keepers.contains { FileManager.default.fileExists(atPath: $0.path.path) }
+            let keepersStillExist = keepers.contains { matchesScan($0) }
             guard keepersStillExist else {
-                errors.append("Skipped duplicate set for \(group.items.first?.path.lastPathComponent ?? "a file"): the copy being kept no longer exists.")
+                errors.append("Skipped duplicate set for \(group.items.first?.path.lastPathComponent ?? "a file"): no unchanged keeper remains.")
                 continue
             }
             for item in group.items where !decision.keepPaths.contains(item.path) {
+                guard matchesScan(item) else {
+                    errors.append("Skipped \(item.path.path): the file changed or disappeared since the scan.")
+                    continue
+                }
                 candidates.append(TrashCandidate(url: item.path, size: item.size, identity: item.identity, modificationDate: item.modificationDate))
             }
         }
         return await trash(candidates, preErrors: errors)
+    }
+
+    private func matchesScan(_ item: FileItem) -> Bool {
+        guard let stat = try? FileMetadata.lstat(item.path) else { return false }
+        return !stat.isDirectory && !stat.isSymbolicLink && stat.identity == item.identity
+            && stat.size == item.size && stat.modificationDate == item.modificationDate
     }
 
     public func trashOldInstallers(_ items: [FileItem]) async -> CleanupStageResult {

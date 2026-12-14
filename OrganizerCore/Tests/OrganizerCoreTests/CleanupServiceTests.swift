@@ -44,6 +44,24 @@ struct CleanupServiceTests {
         #expect(FileManager.default.fileExists(atPath: b.path))
     }
 
+    @Test(arguments: [true, false])
+    func refusesChangedDuplicateOrKeeper(changeKeeper: Bool) async throws {
+        let root = try TestFS.makeTempDirectory()
+        let trashDir = try TestFS.makeTempDirectory()
+        let keep = try TestFS.write("keep.txt", in: root, contents: "dup")
+        let extra = try TestFS.write("extra.txt", in: root, contents: "dup")
+        let group = try DuplicateGroup(hash: "h", items: [TestFS.item(at: keep), TestFS.item(at: extra)])
+        try Data("changed copy".utf8).write(to: changeKeeper ? keep : extra)
+        let (service, fake) = makeService(trashDir: trashDir)
+
+        let result = await service.trashDuplicates(
+            decisions: [DuplicateDecision(groupID: group.id, keepPaths: [keep])], groups: [group]
+        )
+        #expect(!result.errors.isEmpty)
+        #expect(result.trashed.isEmpty)
+        #expect(await fake.calls.isEmpty)
+    }
+
     @Test func trashesOldInstallers() async throws {
         let root = try TestFS.makeTempDirectory()
         let trashDir = try TestFS.makeTempDirectory()

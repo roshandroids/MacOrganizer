@@ -2,6 +2,7 @@ import SwiftUI
 import OrganizerCore
 
 struct HistoryView: View {
+    @Binding var requestedRunID: UUID?
     @Environment(AppEnvironment.self) private var environment
     @State private var viewModel: HistoryViewModel?
     @State private var detailRun: OperationRun?
@@ -19,6 +20,11 @@ struct HistoryView: View {
             if viewModel == nil { viewModel = HistoryViewModel(environment: environment) }
         }
         .task { await viewModel?.load() }
+        .task(id: requestedRunID) {
+            guard let id = requestedRunID else { return }
+            detailRun = try? await environment.journal.load(id)
+            if requestedRunID == id { requestedRunID = nil }
+        }
         .navigationTitle("History")
         .sheet(item: $detailRun) { run in
             RunDetailSheet(run: run)

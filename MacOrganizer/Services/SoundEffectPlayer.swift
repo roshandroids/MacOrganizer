@@ -32,6 +32,11 @@ final class SoundEffectPlayer {
     /// A light acknowledgement (undo, a toggle, a stage transition).
     func tap() { play("Tink") }
 
+    func reviewKeep() { play("Tink") }
+    func reviewMark() { play("Pop") }
+    func reviewSkip() { play("Bottle") }
+    func reviewUndo() { play("Purr") }
+
     /// Always plays, ignoring the sound-effects-enabled setting — for the
     /// "preview this sound" action in Settings.
     func preview(_ name: String) {
